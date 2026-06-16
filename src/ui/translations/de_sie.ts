@@ -2311,6 +2311,8 @@ export default {
 		"yourFolders_action": "Ihre ORDNER",
 		"yourMessage_label": "Ihre Nachricht",
 		"zoomIn_action": "Hereinzoomen",
-		"zoomOut_action": "Herauszoomen"
+		"zoomOut_action": "Herauszoomen",
+
+		"notAllMailsSearchable_msg": "Not all emails are searchable, but in German"
 	}
 }
