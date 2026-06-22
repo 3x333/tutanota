@@ -10,6 +10,7 @@ import { offline9 } from "./migrations/offline-v9"
 import { offline10 } from "./migrations/offline-v10"
 import { offline11 } from "./migrations/offline-v11"
 import { offline12 } from "./migrations/offline-v12"
+import { offline13 } from "./migrations/offline-v13"
 import { ApplicationTypesFacade } from "../../platform-kit/instance-pipeline"
 import { SqlCipherFacade } from "@tutao/native-bridge/generatedIpc/types"
 import { OfflineMigration } from "./OfflineMigration"
@@ -37,6 +38,7 @@ export function createOfflineStorageMigrations(
 		new offline10(sqlCipherFacade),
 		new offline11(applicationTypesFacade),
 		new offline12(sqlCipherFacade),
+		new offline13(sqlCipherFacade),
 	] as ReadonlyArray<OfflineMigration>
 }
 
