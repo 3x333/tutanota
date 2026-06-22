@@ -30,6 +30,7 @@ import {
 	moveMails,
 	moveMailsToSystemFolder,
 	showDownloadProgressDialog,
+	showMoveMailsDropdown,
 } from "./MailGuiUtils"
 import { DownloadPostProcessing, FileController } from "../../../common/file/FileController"
 import { exportMails } from "../export/Exporter.js"
@@ -54,7 +55,7 @@ import { InlineImages, revokeInlineImages } from "../../../common/mailFunctional
 import { getDefaultSender, getEnabledMailAddressesWithUser, getMailboxName, isTutaTeamMail } from "../../../common/mailFunctionality/SharedMailUtils.js"
 import { getDisplayedSender, getMailBodyText, MailAddressAndName } from "../../../common/api/common/CommonMailUtils.js"
 import { MailModel, MoveMode } from "../model/MailModel.js"
-import { isNoReplyTeamAddress, isSystemNotification, loadMailDetails } from "./MailViewerUtils.js"
+import { editDraft, isNoReplyTeamAddress, isSystemNotification, loadMailDetails, MailViewerToolbarActions } from "./MailViewerUtils.js"
 import { assertSystemFolderOfType, getFolderName, getPathToFolderString, loadMailHeaders } from "../model/MailUtils.js"
 import { isDraft, isEditableDraft, isMailDeletable, isMailMovable, isMailScheduled } from "../model/MailChecks"
 import type { SearchToken } from "../../../../ui/utils/QueryTokenUtils"
@@ -88,6 +89,10 @@ import {
 } from "../../../../platform-kit/instance-pipeline/utils/EntityUpdateUtils"
 import { EncryptionAuthStatus, FeatureType, isBrowser, MailAuthenticationStatus, ProgrammingError } from "@tutao/app-env"
 import { OperationProgressTracker } from "../../../common/api/main/OperationProgressTracker"
+import { LabelsPopup } from "./LabelsPopup"
+import { styles } from "../../../../ui/styles"
+import { LabelsPopupViewModel } from "./LabelsPopupViewModel"
+import { PosRect } from "../../../../ui/utils/PosRect"
 
 export const enum ContentBlockingStatus {
 	Block = "0",
@@ -1422,5 +1427,65 @@ export class MailViewerViewModel {
 
 	isExternalUser() {
 		return !this.logins.isInternalUserLoggedIn()
+	}
+
+	// Trash or Delete is passed in as this is handled different ways in different views
+	getMailActions(trashOrDeleteAction: (mailViewerModel: MailViewerViewModel, action: "trash" | "delete") => unknown): MailViewerToolbarActions {
+		const actions: MailViewerToolbarActions = {}
+
+		if (this.isScheduled()) {
+			actions.cancelScheduled = async () => {
+				await this.unscheduleMail()
+				editDraft(this)
+			}
+		} else if (this.isEditableDraft()) {
+			actions.edit = () => editDraft(this)
+		} else {
+			if (this.canReply()) {
+				actions.reply = () => this.reply(false)
+			}
+			if (this.canReplyAll()) {
+				actions.replyAll = () => this.reply(true)
+			}
+			if (this.canForward()) {
+				actions.forward = () => this.forward()
+			}
+		}
+
+		if (this.isMovableMail()) {
+			actions.move = (origin: PosRect) => {
+				showMoveMailsDropdown(this.mailboxModel, this.mailModel, this.undoModel, origin, [this.mail], MoveMode.Mails, mailLocator.contactModel)
+			}
+		}
+
+		if (this.mailModel.canAssignLabels()) {
+			actions.label = (dom: HTMLElement) => {
+				const popup = new LabelsPopup(
+					dom,
+					dom.getBoundingClientRect(),
+					styles.isDesktopLayout() ? 300 : 200,
+					new LabelsPopupViewModel(this.mailModel.getLabelsForMails([this.mail]), this.mailModel.getLabelStatesForMails([this.mail])),
+					(addedLabels, removedLabels) => this.mailModel.applyLabels([this.mail._id], addedLabels, removedLabels),
+				)
+				// waiting for the dropdown to be closed
+				setTimeout(() => {
+					popup.show()
+				}, 16)
+			}
+		}
+
+		if (this.isDeletingMailAllowed()) {
+			actions.deleteAction = () => trashOrDeleteAction(this, "delete")
+		} else if (this.isMovableMail()) {
+			actions.trash = () => trashOrDeleteAction(this, "trash")
+		}
+
+		if (this.isUnread()) {
+			actions.read = () => this.setUnread(false)
+		} else {
+			actions.unread = () => this.setUnread(true)
+		}
+
+		return actions
 	}
 }

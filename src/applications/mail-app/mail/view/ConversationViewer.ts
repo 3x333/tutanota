@@ -16,7 +16,6 @@ import { locator } from "../../../common/api/main/CommonLocator"
 import { UserError } from "../../../common/api/main/UserError"
 import { showUserError } from "../../../common/misc/ErrorHandlerImpl"
 import { MailViewerMoreActions } from "./MailViewerUtils"
-import { MailHeaderActions } from "./MailViewerHeader"
 import { MailTypeRef } from "@tutao/entities/tutanota"
 import { elementIdPart, isSameId, isSameTypeRef } from "../../../../platform-kit/meta"
 
@@ -24,7 +23,7 @@ export interface ConversationViewerAttrs {
 	viewModel: ConversationViewModel
 	actionableMailViewerViewModel: () => MailViewerViewModel | undefined
 	delayBodyRendering: Promise<unknown>
-	actions: (mailViewerModel: MailViewerViewModel) => MailHeaderActions
+	trashOrDeleteAction: (mailViewerModel: MailViewerViewModel, action: "trash" | "delete") => unknown
 	moreActions: (mailViewerModel: MailViewerViewModel) => MailViewerMoreActions
 }
 
@@ -135,7 +134,7 @@ export class ConversationViewer implements Component<ConversationViewerAttrs> {
 						console.log("remove container")
 					},
 				},
-				this.renderItems(viewModel, this.lastItems, vnode.attrs.actions, vnode.attrs.moreActions),
+				this.renderItems(viewModel, this.lastItems, vnode.attrs.trashOrDeleteAction, vnode.attrs.moreActions),
 				this.renderLoadingState(viewModel),
 				this.renderFooter(),
 			),
@@ -159,7 +158,7 @@ export class ConversationViewer implements Component<ConversationViewerAttrs> {
 	private renderItems(
 		viewModel: ConversationViewModel,
 		entries: readonly ConversationItem[],
-		actions: ConversationViewerAttrs["actions"],
+		trashOrDeleteAction: ConversationViewerAttrs["trashOrDeleteAction"],
 		moreActions: ConversationViewerAttrs["moreActions"],
 	): Children {
 		return entries.map((entry, position) => {
@@ -171,7 +170,7 @@ export class ConversationViewer implements Component<ConversationViewerAttrs> {
 					return this.renderViewer(
 						mailViewerViewModel,
 						isPrimary,
-						actions(mailViewerViewModel),
+						trashOrDeleteAction,
 						moreActions(mailViewerViewModel),
 						viewModel.isFinished() ? position : null,
 					)
@@ -206,7 +205,7 @@ export class ConversationViewer implements Component<ConversationViewerAttrs> {
 	private renderViewer(
 		mailViewerViewModel: MailViewerViewModel,
 		isPrimary: boolean,
-		actions: MailHeaderActions,
+		trashOrDeleteAction: (mailViewerModel: MailViewerViewModel, action: "trash" | "delete") => unknown,
 		moreActions: MailViewerMoreActions,
 		position: number | null,
 	): Children {
@@ -238,7 +237,7 @@ export class ConversationViewer implements Component<ConversationViewerAttrs> {
 							// we want to expand for the first email like when it's a forwarded email
 							defaultQuoteBehavior: position === 0 ? "expand" : "collapse",
 							moreActions,
-							actions,
+							trashOrDeleteAction,
 						}),
 			),
 		)
