@@ -6,6 +6,7 @@ import {
 	delay,
 	downcast,
 	filterInt,
+	filterNull,
 	findAndRemove,
 	getFirstOrThrow,
 	getFromMap,
@@ -138,6 +139,7 @@ import { IcsCalendarEvent, parseCalendarStringData, ParsedCalendarData, ParsedEv
 import { CalendarImporter, EventImportRejectionReason } from "../../../common/calendar/import/CalendarImporter"
 import { $Promisable } from "../../../mail-app/workerUtils/index/IndexerPromiseUtils"
 import { CacheMode, DEFAULT_ENTITY_RESTCLIENT_LOAD_OPTIONS } from "../../../../platform-kit/instance-pipeline/RestClientOptions"
+import { repeatRuleWithExcludedAlteredInstances } from "../gui/eventeditor-model/CalendarEventWhenModel"
 
 const TAG = "[CalendarModel]"
 const EXTERNAL_CALENDAR_RETRY_LIMIT = 3
@@ -723,9 +725,12 @@ export class CalendarModel {
 				continue
 			}
 
+			this.handleExcludedDatesForProgenitor(duplicatedEvent, eventsForCreation, eventsToUpdate, existingEventList, eventsToRemove)
+
 			if (eventHasSameFields(duplicatedEvent, existingEvent)) {
 				continue
 			}
+
 			await this.updateEventWithExternal(existingEvent, duplicatedEvent)
 			operationsLog.updated++
 		}
@@ -740,9 +745,8 @@ export class CalendarModel {
 			event._ownerEncSessionKey = null
 			event._kdfNonce = null
 
-			if (event.repeatRule != null) {
-				event.repeatRule.excludedDates = event.repeatRule.excludedDates.map(({ date }) => createDateWrapper({ date }))
-			}
+			this.handleExcludedDatesForProgenitor(event, eventsForCreation, eventsToUpdate, existingEventList, eventsToRemove)
+
 			// Reset permissions because server will assign them
 			downcast(event)._permissions = null
 			event._ownerGroup = currentCalendarGroupRoot._id
@@ -756,6 +760,38 @@ export class CalendarModel {
 			eventCreationOperation.done()
 		}
 		console.log(TAG, `${operationsLog.created} events created`)
+	}
+
+	private handleExcludedDatesForProgenitor(
+		duplicatedEvent: CalendarEvent,
+		eventsForCreation: Array<EventAlarmInfoTemplatesTuple>,
+		eventsToUpdate: CalendarEvent[],
+		existingEventList: Array<CalendarEvent>,
+		eventsToRemove: CalendarEvent[],
+	) {
+		if (duplicatedEvent.repeatRule) {
+			const existingEvent = existingEventList.find((ev) => shallowIsSameEvent(ev, duplicatedEvent))!
+			const newAlteredInstances = eventsForCreation.map((tuple) => tuple.event).filter((event) => event.uid === duplicatedEvent.uid && event.recurrenceId)
+			const toUpdateAlteredInstances = eventsToUpdate.filter((event) => event.uid === duplicatedEvent.uid && event.recurrenceId)
+			const skippedAlteredInstances = existingEventList.filter(
+				(event) =>
+					event.uid === duplicatedEvent.uid &&
+					event.recurrenceId &&
+					!toUpdateAlteredInstances.some((existingAi) => shallowIsSameEvent(existingAi, event)) &&
+					!eventsToRemove.some((existingAi) => shallowIsSameEvent(existingAi, event)),
+			)
+
+			const removedIds = filterNull(eventsToRemove.map((ev) => ev.recurrenceId?.getTime()))
+			const excludedDatesToKeep = existingEvent.repeatRule?.excludedDates.filter((exDate) => removedIds.includes(exDate.date.getTime())) ?? []
+
+			const allAlteredInstances = [...newAlteredInstances, ...toUpdateAlteredInstances, ...skippedAlteredInstances]
+
+			duplicatedEvent.repeatRule = repeatRuleWithExcludedAlteredInstances(
+				duplicatedEvent,
+				[...allAlteredInstances.map((ai) => ai.recurrenceId!), ...excludedDatesToKeep.map((ex) => ex.date)],
+				this.zone,
+			)
+		}
 	}
 
 	private async loadOrCreateCalendarInfo(progressMonitor: ProgressMonitorInterface): Promise<ReadonlyMap<Id, CalendarInfo>> {
