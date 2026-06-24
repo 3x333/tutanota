@@ -251,6 +251,14 @@ function classifyUidGroup(
 	return result
 }
 
+/**
+ *
+ * @param parsedTuple
+ * @param followingParsedEvents
+ * @param existingEvents
+ * @param calendarGroupRoot
+ * @param zone
+ */
 function classifyParsedEvent(
 	parsedTuple: ParsedEventAlarmTuple,
 	followingParsedEvents: ParsedEventAlarmTuple[],
