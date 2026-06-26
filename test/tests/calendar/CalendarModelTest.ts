@@ -837,6 +837,7 @@ o.spec("CalendarModel", function () {
 
 			when(loginControllerMock.getUserController()).thenReturn(userControllerMock)
 			when(loginControllerMock.isFullyLoggedIn()).thenReturn(true)
+
 			when(operationProgressTracker.startNewOperation()).thenReturn({ id: 0, progress: stream(0), done: noOp })
 
 			externalCalendarGroupRoot = createTestEntity(CalendarGroupRootTypeRef, {
@@ -1073,8 +1074,6 @@ o.spec("CalendarModel", function () {
 		})
 
 		o.spec("External calendar with repeating events", function () {
-			o.beforeEach(function () {})
-
 			o.spec("No-changes", function () {
 				o.test("Sync skip progenitor with no changes", async function () {
 					const progenitor = makeCalendarEvent(calendarSubscriptionId, "event-series-uid@tuta.com", "Progenitor Event", timeZone)
@@ -1153,8 +1152,6 @@ o.spec("CalendarModel", function () {
 			})
 
 			o.spec("Sync with changes", function () {
-				o.beforeEach(function () {})
-
 				o.test("Sync update progenitor when content change", async function () {
 					const newProgenitor = makeCalendarEvent(calendarSubscriptionId, "event-series-uid@tuta.com", "Progenitor Event", timeZone)
 					newProgenitor.repeatRule = createTestEntity(CalendarRepeatRuleTypeRef, {
@@ -1262,13 +1259,7 @@ o.spec("CalendarModel", function () {
 					// should not call update for altered instance because there is no change
 					verify(
 						calendarFacadeMock.updateCalendarEvent(
-							matchers.argThat((calendarEvent: CalendarEvent) => {
-								return (
-									calendarEvent.uid === existingAlteredInstance.uid &&
-									calendarEvent.summary === existingAlteredInstance.summary &&
-									calendarEvent.recurrenceId === existingAlteredInstance.recurrenceId
-								)
-							}),
+							anything(),
 							anything(),
 							matchers.argThat((existingEvent: CalendarEvent) => {
 								return existingEvent.uid === existingAlteredInstance.uid && existingEvent.summary === existingAlteredInstance.summary
@@ -1283,11 +1274,159 @@ o.spec("CalendarModel", function () {
 				})
 
 				o.test("Sync update progenitor with new altered instance, and keep excluded dates from existing altered instance", async function () {
-					throw Error("Not implemented")
+					const newProgenitor = makeCalendarEvent(
+						calendarSubscriptionId,
+						"event-series-uid@tuta.com",
+						"Progenitor Event",
+						timeZone,
+					) as CalendarEventProgenitor
+					newProgenitor.repeatRule = createTestEntity(CalendarRepeatRuleTypeRef, {
+						frequency: RepeatPeriod.DAILY,
+						interval: "1",
+						timeZone,
+					})
+
+					const existingAlteredInstance = makeCalendarEvent(
+						calendarSubscriptionId,
+						newProgenitor.uid,
+						"Altered Instance",
+						timeZone,
+					) as CalendarEventAlteredInstance
+					existingAlteredInstance.recurrenceId = DateTime.fromJSDate(newProgenitor.startTime, { zone: newProgenitor.repeatRule.timeZone })
+						.plus({ day: 1 })
+						.toJSDate()
+
+					const oldProgenitor = createTestEntity(CalendarEventTypeRef, {
+						...newProgenitor,
+						summary: "Old Progenitor",
+					}) as CalendarEventProgenitor
+					oldProgenitor.repeatRule!.excludedDates = [createDateWrapper({ date: existingAlteredInstance.recurrenceId })]
+
+					const newAlteredInstance = makeCalendarEvent(
+						calendarSubscriptionId,
+						newProgenitor.uid,
+						"New Altered Instance",
+						timeZone,
+					) as CalendarEventAlteredInstance
+					newAlteredInstance.recurrenceId = DateTime.fromJSDate(newProgenitor.startTime, { zone: newProgenitor.repeatRule.timeZone })
+						.plus({ day: 2 })
+						.toJSDate()
+
+					const eventSeriesIcs = serializeCalendar(
+						"0",
+						[
+							{ event: newProgenitor, alarms: [] },
+							{ event: existingAlteredInstance, alarms: [] },
+							{ event: newAlteredInstance, alarms: [] },
+						],
+						now,
+						timeZone,
+					)
+
+					when(entityClientMock.loadAll(CalendarEventTypeRef, externalCalendarGroupRoot.shortEvents)).thenResolve([existingAlteredInstance])
+					when(entityClientMock.loadAll(CalendarEventTypeRef, externalCalendarGroupRoot.longEvents)).thenResolve([oldProgenitor])
+					when(externalCalendarFacadeMock.fetchExternalCalendar(externalCalSourceUrl)).thenResolve(eventSeriesIcs)
+
+					let eventsToCreate: Array<EventAlarmInfoTemplatesTuple> = []
+					when(calendarFacadeMock.createCalendarEvents(anything(), anything())).thenDo(
+						(eventAlarmInfoTemplatesTuples: Array<EventAlarmInfoTemplatesTuple>, operationId: OperationId) => {
+							eventsToCreate = eventAlarmInfoTemplatesTuples
+							const result: CreateCalendarEventsResult = {
+								successfulEvents: eventAlarmInfoTemplatesTuples.map((tuple) => tuple.event),
+								failedEvents: [],
+								failedEventErrors: [],
+								failedAlarms: [],
+								failedAlarmErrors: [],
+							}
+							return Promise.resolve(result)
+						},
+					)
+
+					const expectedExcludedDates = [...oldProgenitor.repeatRule!.excludedDates, createDateWrapper({ date: newAlteredInstance.recurrenceId })]
+
+					// Act
+					await calendarModel.syncExternalCalendars([externalCalendarGroupSettings])
+
+					// Assert
+					verify(entityClientMock.erase(anything()), { times: 0 })
+					verify(
+						calendarFacadeMock.updateCalendarEvent(
+							matchers.argThat((calendarEvent: CalendarEvent) => {
+								return (
+									calendarEvent.uid === newProgenitor.uid &&
+									calendarEvent.summary === newProgenitor.summary &&
+									deepEqual(calendarEvent.repeatRule?.excludedDates, expectedExcludedDates)
+								)
+							}),
+							anything(),
+							matchers.argThat((existingEvent: CalendarEvent) => {
+								return existingEvent.uid === oldProgenitor.uid && existingEvent.summary === oldProgenitor.summary
+							}),
+						),
+						{ times: 1 },
+					)
+					// should not call update for altered instance because there is no change
+					verify(
+						calendarFacadeMock.updateCalendarEvent(
+							anything(),
+							anything(),
+							matchers.argThat((existingEvent: CalendarEvent) => {
+								return existingEvent.uid === existingAlteredInstance.uid && existingEvent.summary === existingAlteredInstance.summary
+							}),
+						),
+						{ times: 0 },
+					)
+					verify(calendarFacadeMock.replaceCalendarEvent(anything(), anything(), anything()), { times: 0 })
+
+					o.check(eventsToCreate.length).equals(1)
+					o.check(eventsToCreate[0].event.summary).equals(newAlteredInstance.summary)
+
+					verify(deviceConfigMock.updateLastSync(calendarSubscriptionId), { times: 1 })
 				})
 
 				o.test("Sync keep excluded dates in progenitor when altered instances are removed", async function () {
-					throw Error("Not implemented")
+					const progenitor = makeCalendarEvent(
+						calendarSubscriptionId,
+						"event-series-uid@tuta.com",
+						"Progenitor Event",
+						timeZone,
+					) as CalendarEventProgenitor
+					progenitor.repeatRule = createTestEntity(CalendarRepeatRuleTypeRef, {
+						frequency: RepeatPeriod.DAILY,
+						interval: "1",
+						timeZone,
+					})
+
+					const existingAlteredInstance = makeCalendarEvent(
+						calendarSubscriptionId,
+						progenitor.uid,
+						"Altered Instance",
+						timeZone,
+					) as CalendarEventAlteredInstance
+					existingAlteredInstance.recurrenceId = DateTime.fromJSDate(progenitor.startTime, { zone: progenitor.repeatRule.timeZone })
+						.plus({ day: 1 })
+						.toJSDate()
+
+					progenitor.repeatRule!.excludedDates = [createDateWrapper({ date: existingAlteredInstance.recurrenceId })]
+
+					const eventSeriesProgenitorIcs = serializeCalendar("0", [{ event: progenitor, alarms: [] }], now, timeZone)
+
+					when(entityClientMock.loadAll(CalendarEventTypeRef, externalCalendarGroupRoot.shortEvents)).thenResolve([existingAlteredInstance])
+					when(entityClientMock.loadAll(CalendarEventTypeRef, externalCalendarGroupRoot.longEvents)).thenResolve([progenitor])
+					when(externalCalendarFacadeMock.fetchExternalCalendar(externalCalSourceUrl)).thenResolve(eventSeriesProgenitorIcs)
+
+					await calendarModel.syncExternalCalendars([externalCalendarGroupSettings])
+
+					// Assert
+					verify(
+						entityClientMock.erase(matchers.argThat((eventBeingDeleted: CalendarEvent) => deepEqual(eventBeingDeleted, existingAlteredInstance))),
+						{ times: 1 },
+					)
+					verify(calendarFacadeMock.updateCalendarEvent(anything(), anything(), anything()), { times: 0 })
+					verify(calendarFacadeMock.replaceCalendarEvent(anything(), anything(), anything()), { times: 0 })
+					verify(calendarFacadeMock.createCalendarEvents(anything(), anything()), { times: 0 })
+
+					verify(deviceConfigMock.updateLastSync(calendarSubscriptionId), { times: 1 })
 				})
 
 				o.test(
