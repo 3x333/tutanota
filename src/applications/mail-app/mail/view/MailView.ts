@@ -3,9 +3,24 @@ import { ViewSlider } from "../../../../ui/nav/ViewSlider.js"
 import { ColumnType, ViewColumn } from "../../../../ui/base/ViewColumn"
 import { lang } from "../../../../ui/utils/LanguageViewModel"
 import { Dialog } from "../../../../ui/base/Dialog"
-import { assertMainOrNode, CancelledError, FeatureType, isApp, Keys, ProgrammingError } from "../../../../platform-kit/app-env"
+import {
+	assertMainOrNode,
+	CancelledError,
+	FeatureType,
+	isApp,
+	Keys,
+	ProgrammingError
+} from "../../../../platform-kit/app-env"
 import { AppHeaderAttrs, Header } from "../../../../ui/Header.js"
-import { assertNotNull, first, getFirstOrThrow, isEmpty, isNotEmpty, noOp, ofClass } from "../../../../platform-kit/utils"
+import {
+	assertNotNull,
+	first,
+	getFirstOrThrow,
+	isEmpty,
+	isNotEmpty,
+	noOp,
+	ofClass
+} from "../../../../platform-kit/utils"
 import { MailListView } from "./MailListView"
 import type { Shortcut } from "../../../../ui/utils/KeyManager"
 import { keyManager } from "../../../../ui/utils/KeyManager"
@@ -81,7 +96,14 @@ import { ButtonSize } from "../../../../ui/base/ButtonSize"
 import { RowButton } from "../../../../ui/base/buttons/RowButton"
 import { getLabelColor } from "../../../../ui/base/Label.js"
 import { MAIL_PREFIX } from "../../../../ui/utils/RouteChange"
-import { DropData, DropType, FileDropData, FolderDropData, getDetachedDropdownBounds, MailDropData } from "../../../../ui/base/GuiUtils"
+import {
+	DropData,
+	DropType,
+	FileDropData,
+	FolderDropData,
+	getDetachedDropdownBounds,
+	MailDropData
+} from "../../../../ui/base/GuiUtils"
 import { fileListToArray } from "../../../../ui/utils/FileUtils.js"
 import { UserError } from "../../../common/api/main/UserError"
 import { showUserError } from "../../../common/misc/ErrorHandlerImpl"
@@ -1559,6 +1581,23 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 							.map((label) => {
 								const path = `${MAIL_PREFIX}/${getElementId(label)}`
 
+								const labelActionButtonAttrs: DropdownButtonAttrs[] = [
+									{
+										label: "edit_action",
+										icon: Icons.PenFilled,
+										click: () => {
+											this.showLabelEditDialog(label)
+										},
+									},
+									{
+										label: "delete_action",
+										icon: Icons.TrashFilled,
+										click: () => {
+											this.showLabelDeleteDialog(label)
+										},
+									},
+								]
+
 								return m(SidebarSectionRow, {
 									icon: Icons.LabelFilled,
 									iconColor: getLabelColor(label.color),
@@ -1577,27 +1616,13 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 										}
 									},
 									alwaysShowMoreButton: inEditMode,
+									contextMenuAttrs: labelActionButtonAttrs,
 									moreButton: attachDropdown({
 										mainButtonAttrs: {
 											icon: Icons.More,
 											label: "more_label",
 										},
-										childAttrs: async () => [
-											{
-												label: "edit_action",
-												icon: Icons.PenFilled,
-												click: () => {
-													this.showLabelEditDialog(label)
-												},
-											},
-											{
-												label: "delete_action",
-												icon: Icons.TrashFilled,
-												click: () => {
-													this.showLabelDeleteDialog(label)
-												},
-											},
-										],
+										childAttrs: async () => labelActionButtonAttrs,
 									}),
 								})
 							}),
