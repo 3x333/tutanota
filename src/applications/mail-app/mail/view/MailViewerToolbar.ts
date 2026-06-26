@@ -36,7 +36,9 @@ export class MailViewerActions implements Component<MailViewerToolbarAttrs> {
 	private renderActions(attrs: MailViewerToolbarAttrs): Children {
 		if (attrs.selectedMails.length > 0) {
 			// These are pulled out as some action are only for single mails
-			const { deleteAction, trash, move, label, read, unread, markSpam, markNotSpam } = attrs.mailViewerActions
+			const { deleteAction, trash, move, label, markSpam, markNotSpam } = attrs.mailViewerActions
+			const setUnreadAction = attrs.setUnreadStateAction
+			const { read, unread } = this.getReadingActions(attrs.isUnread, setUnreadAction)
 			return [
 				this.renderActionAttrsAsIconButtons(
 					getMailActionAttrs({
@@ -44,8 +46,8 @@ export class MailViewerActions implements Component<MailViewerToolbarAttrs> {
 						trash,
 						move,
 						label,
-						read: this.showReadAction(attrs.isUnread) ? read : null,
-						unread: this.showUnreadAction(attrs.isUnread) ? unread : null,
+						read,
+						unread,
 						markSpam,
 						markNotSpam,
 					}),
@@ -82,19 +84,22 @@ export class MailViewerActions implements Component<MailViewerToolbarAttrs> {
 		}
 	}
 
-	private showReadAction(isUnread: boolean | null): boolean {
-		if (isUnread == null) {
-			return true
-		} else {
-			return isUnread
+	private getReadingActions(
+		isUnread: boolean | null,
+		unreadAction: ((unread: boolean) => void) | null,
+	): { read: (() => unknown) | null; unread: (() => unknown) | null } {
+		if (unreadAction == null) {
+			return { read: null, unread: null }
 		}
-	}
-
-	private showUnreadAction(isUnread: boolean | null): boolean {
+		const read = () => unreadAction(false)
+		const unread = () => unreadAction(true)
 		if (isUnread == null) {
-			return true
+			// if unread is null we are in multi-mail selection and want to see both
+			return { read, unread }
+		} else if (isUnread) {
+			return { read, unread: null }
 		} else {
-			return isUnread
+			return { read: null, unread }
 		}
 	}
 

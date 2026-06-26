@@ -2,8 +2,7 @@ import type { MaybeTranslation, TranslationKey } from "../utils/LanguageViewMode
 import { ButtonColor } from "./Button.js"
 import { Icons } from "./icons/Icons"
 import { createAsyncDropdown, DomRectReadOnlyPolyfilled, Dropdown, DropdownButtonAttrs, DropdownChildAttrs } from "./Dropdown.js"
-import type { lazy } from "../../platform-kit/utils"
-import { assertNotNull } from "../../platform-kit/utils"
+import { assertNotNull, isEmpty, lazy } from "../../platform-kit/utils"
 import { MaybeLazy, resolveMaybeLazy } from "./MaybeLazy"
 import { Dialog } from "./Dialog"
 import { ProgrammingError } from "../../platform-kit/app-env"
@@ -471,6 +470,9 @@ export function renderDragElement(name: string, icon: Icons, count: number, subS
 }
 
 export function contextDropdown(e: MouseEvent, dropdownAttrs: DropdownButtonAttrs[]): void {
+	if (isEmpty(dropdownAttrs)) {
+		return
+	}
 	e.preventDefault()
 	e.stopPropagation()
 	const dropdown = new Dropdown(() => dropdownAttrs, 300)

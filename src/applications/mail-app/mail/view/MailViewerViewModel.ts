@@ -599,39 +599,13 @@ export class MailViewerViewModel {
 	}
 
 	async reportSpamForMail(reportType: MailReportType): Promise<void> {
-		try {
-			const mailboxDetail = await this.mailModel.getMailboxDetailsForMail(this.mail)
-			// We should always have a mailbox, the check above throws due AssertNotNull in response.
-			if (mailboxDetail == null) {
-				return
-			}
-			const folders = await this.mailModel.getMailboxFoldersForId(mailboxDetail.mailbox.mailSets._id)
-			const spamFolder = assertSystemFolderOfType(folders, MailSetKind.SPAM)
-
-			if (reportType === MailReportType.PHISHING) {
-				// When reported as phishing mail is moved to spam, this move can't be undone
-				await this.markAsPhishing()
-				await this.mailModel.moveMails([this.mail._id], spamFolder, MoveMode.Mails)
-				await this.mailModel.reportMails(MailReportType.PHISHING, [this.mail])
-			} else {
-				// The moving of mails into spam folder will mark them as spam
-				await moveMails({
-					mailboxModel: this.mailboxModel,
-					mailModel: this.mailModel,
-					mailIds: [this.mail._id],
-					targetFolder: spamFolder,
-					moveMode: MoveMode.Mails,
-					undoModel: this.undoModel,
-					contactModel: mailLocator.contactModel,
-				})
-			}
-		} catch (e) {
-			if (e instanceof NotFoundError) {
-				console.log("mail already moved")
-			} else {
-				throw e
-			}
+		if (reportType === MailReportType.PHISHING) {
+			// When reported as phishing mail is moved to spam, this move can't be undone
+			await this.markAsPhishing()
+			await this.mailModel.reportMails(MailReportType.PHISHING, [this.mail])
 		}
+
+		await this.mailModel.sendMailToSpam(this.mail, this.undoModel)
 	}
 
 	async reportNotSpamForMail() {

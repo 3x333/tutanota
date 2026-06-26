@@ -63,8 +63,17 @@ import { BottomNav } from "../../gui/BottomNav.js"
 import { mailLocator } from "../../mailLocator.js"
 import { showSnackBar } from "../../../../ui/base/SnackBar.js"
 import { getFolderName } from "../model/MailUtils.js"
-import { canDoDragAndDropExport, editDraft, getMailViewerMoreActions, MailFilterType, showReportPhishingMailDialog, startExport } from "./MailViewerUtils.js"
-import { isDraft, isMailMovable, isSpamOrTrashFolder } from "../model/MailChecks.js"
+import {
+	canDoDragAndDropExport,
+	editDraft,
+	getMailActionAttrs,
+	getMailViewerMoreActions,
+	MailFilterType,
+	MailViewerToolbarActions,
+	showReportPhishingMailDialog,
+	startExport,
+} from "./MailViewerUtils.js"
+import { isDraft, isMailDeletable, isMailMovable, isSpamOrTrashFolder } from "../model/MailChecks.js"
 import { showEditLabelDialog } from "./EditLabelDialog"
 import { SidebarSectionRow } from "../../../../ui/base/SidebarSectionRow"
 import { attachDropdown, DropdownButtonAttrs } from "../../../../ui/base/Dropdown"
@@ -84,7 +93,7 @@ import { PosRect } from "../../../../ui/utils/PosRect"
 import { Mail, MailBox, MailSet } from "@tutao/entities/tutanota"
 import { MailReportType, MailSetKind, SystemFolderType } from "../../../../entities/tutanota/Utils"
 import { getElementId, isSameId } from "../../../../platform-kit/meta"
-import { getMailFolderType, isFolder, isFolderReadOnly } from "../MailUtils"
+import { getMailFolderType, isFolder, isFolderReadOnly, isPermanentDeleteAllowedForFolder } from "../MailUtils"
 import { windowFacade } from "../../../common/misc/WindowFacade"
 import { renderHeaderButtons } from "../../../calendar-app/gui/HeaderButtons"
 
@@ -198,7 +207,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 											this.mailViewModel.clearStickyMail()
 											return await moveMailsToSystemFolder({
 												mailboxModel: locator.mailboxModel,
-												mailModel: mailLocator.mailModel,
+												mailModel: this.mailViewModel.mailModel,
 												mailIds: mails,
 												currentFolder: folder,
 												targetFolderType: targetFolderType,
@@ -208,45 +217,70 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 											})
 										},
 										contextDropdownAttrs: (mail: Mail): DropdownButtonAttrs[] => {
-											// FIXME: need to finish this up
-											if (this.conversationViewModel) {
-												// If there is a conversation view model, a mail is being looked at
-												// but the mail being viewed might not be the mail in the list being right-clicked on
-												// so we need to get the actions for the specific mail
-												return []
-											} else {
+											if (this.mailViewModel.listModel?.isInMultiselect()) {
 												// If there is not a conversation view model, a multi-selection is happening
-												// the right-click actions will apply to all the mails
+												// the right-click actions will apply to all the selected mails
+												return getMailActionAttrs({
+													deleteAction: this.getDeleteMailsAction(),
+													trash: this.getTrashMailsAction(),
+													move: this.getMoveMailsAction(),
+													label: this.getLabelsAction(),
+													markSpam: this.getReportMailsAsSpamAction(),
+													markNotSpam: this.getReportMailsAsNotSpamAction(),
+													edit: null,
+													cancelScheduled: null,
+													reply: null,
+													replyAll: null,
+													forward: null,
+												})
+											} else {
+												// the mail being viewed might not be the mail in the list being
+												// right-clicked on so we need to get the actions for the specific mail
 
-												let actions: DropdownButtonAttrs[] = []
+												let actions: MailViewerToolbarActions = {}
+												let resolvedMailsPromise = () => this.mailViewModel.getResolvedMails([mail])
 
-												const deleteAction = this.getDeleteMailsAction()
-												if (deleteAction) {
-													actions.push({
-														label: "delete_action",
-														click: () => deleteAction(),
-														icon: Icons.TrashCrossFilled,
-													})
-												} else {
-													const trashAction = this.getTrashMailsAction()
-													if (trashAction) {
-														actions.push({
-															label: "trash_action",
-															click: () => trashAction(),
-															icon: Icons.TrashFilled,
-														})
+												if (isPermanentDeleteAllowedForFolder(folder) && isMailDeletable(mail)) {
+													actions.deleteAction = async () => {
+														const resolvedMails = await resolvedMailsPromise()
+														promptAndDeleteMails(this.mailViewModel.mailModel, resolvedMails, folder._id, noOp)
 													}
 												}
 
-												return actions
+												if (isMailMovable(mail, this.mailViewModel.mailModel)) {
+													if (actions.deleteAction == null) {
+														actions.trash = async () => {
+															const resolvedMails = await resolvedMailsPromise()
+															this.moveMailsToTrash(assertNotNull(mail._ownerGroup), resolvedMails)
+														}
+													}
+													actions.move = (origin: PosRect) => this.moveMailsFromFolder(origin, resolvedMailsPromise)
+												}
+
+												if (this.mailViewModel.mailModel.canAssignLabels()) {
+													actions.label = (dom: HTMLElement) =>
+														showLabelsPopup(this.mailViewModel.mailModel, [mail], resolvedMailsPromise, dom)
+
+													// canAssignLabels just checks if internal user, which is something spam checks for too
+													if (folder.folderType === MailSetKind.SPAM) {
+														actions.markNotSpam = () =>
+															moveMailsToSystemFolder({
+																mailboxModel: locator.mailboxModel,
+																mailModel: this.mailViewModel.mailModel,
+																currentFolder: folder,
+																mailIds: [mail._id],
+																targetFolderType: MailSetKind.INBOX,
+																moveMode: MoveMode.Mails,
+																undoModel: this.undoModel,
+																contactModel: mailLocator.contactModel,
+															})
+													} else if (!isDraft(mail)) {
+														actions.markSpam = () => this.mailViewModel.mailModel.sendMailToSpam(mail, this.undoModel)
+													}
+												}
+
+												return getMailActionAttrs(actions)
 											}
-											// this still won't work it will go off of the selected mail and not the mail in the list
-											//deleteMailAction: this.getDeleteMailsAction(),
-											// 			trashMailsAction: this.getTrashMailsAction(),
-											// 			moveMailsAction: this.getMoveMailsAction(),
-											// 			applyLabelsAction: this.getLabelsAction(),
-											// 			setUnreadStateAction: this.getSetUnreadStateAction(),
-											// reportSpamAction: this.getReportMailsAsSpamAction(), reportNotSpamAction: this.getReportMailsAsNotSpamAction(),
 										},
 									}),
 								)
@@ -315,7 +349,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 		vnode.attrs.mailViewModel.init()
 
 		this.oncreate = (vnode) => {
-			this.countersStream = mailLocator.mailModel.mailboxCounters.map(m.redraw)
+			this.countersStream = this.mailViewModel.mailModel.mailboxCounters.map(m.redraw)
 			keyManager.registerShortcuts(shortcuts)
 			this.cache.conversationViewPreference = deviceConfig.getConversationViewShowOnlySelectedMail()
 		}
@@ -405,6 +439,10 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 	private getReportMailsAsSpamAction(): (() => void) | null {
 		const isExternalUser = !locator.logins.isInternalUserLoggedIn()
 		const currentMailSet = this.mailViewModel.getSelectedMailSetKind()
+		const actionableMails = this.mailViewModel.getActionableMails()
+		if (isEmpty(actionableMails)) {
+			return null
+		}
 
 		// We don't show report action in label view, because mails can be in Spam or Drafts.
 		// We could check each mail's folder when in label view, but reporting mails from label view is unlikely.
@@ -435,7 +473,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 
 							await moveMailsToSystemFolder({
 								mailboxModel: locator.mailboxModel,
-								mailModel: mailLocator.mailModel,
+								mailModel: this.mailViewModel.mailModel,
 								currentFolder: folder,
 								mailIds: mailsToMoveToInbox,
 								targetFolderType: MailSetKind.INBOX,
@@ -701,8 +739,8 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 	}
 
 	private getMoveMailsAction(): ((origin: PosRect) => void) | null {
-		const hasMovableMails = this.mailViewModel.getActionableMails().some((mail) => isMailMovable(mail, mailLocator.mailModel))
-		return hasMovableMails ? (origin) => this.moveMailsFromFolder(origin) : null
+		const hasMovableMails = this.mailViewModel.getActionableMails().some((mail) => isMailMovable(mail, this.mailViewModel.mailModel))
+		return hasMovableMails ? (origin) => this.moveFromFolder(origin) : null
 	}
 
 	getViewSlider(): ViewSlider | null {
@@ -767,7 +805,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 					mail.unread = unread
 				}
 			}
-			await mailLocator.mailModel.markMails(mailsToMark, unread)
+			await this.mailViewModel.mailModel.markMails(mailsToMark, unread)
 		}
 	}
 
@@ -785,7 +823,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 		const selectedMails = this.mailViewModel.listModel?.getSelectedAsArray() ?? []
 
 		if (selectedMails.length === 1 && viewModel.primaryViewModel().isScheduled()) {
-			return () => mailLocator.mailModel.unscheduleMail(viewModel.primaryMail)
+			return () => this.mailViewModel.mailModel.unscheduleMail(viewModel.primaryMail)
 		} else {
 			return null
 		}
@@ -878,7 +916,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 			{
 				key: Keys.V,
 				exec: () => {
-					this.moveMailsFromFolder(getDetachedDropdownBounds())
+					this.moveFromFolder(getDetachedDropdownBounds())
 					return true
 				},
 				help: "move_action",
@@ -1006,14 +1044,14 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 	}
 
 	private getTrashMailsAction(): (() => void) | null {
-		const hasTrashableMails = this.mailViewModel.getActionableMails().some((mail) => isMailMovable(mail, mailLocator.mailModel))
+		const hasTrashableMails = this.mailViewModel.getActionableMails().some((mail) => isMailMovable(mail, this.mailViewModel.mailModel))
 		return hasTrashableMails ? () => this.trashSelectedMails() : null
 	}
 
 	private async trashSelectedMails() {
 		const actionableMails = this.mailViewModel.getActionableMails()
 		const firstMail = first(actionableMails)
-		if (firstMail == null || !actionableMails.some((mail) => isMailMovable(mail, mailLocator.mailModel))) {
+		if (firstMail == null || !actionableMails.some((mail) => isMailMovable(mail, this.mailViewModel.mailModel))) {
 			// No trashable mails
 			return
 		}
@@ -1022,7 +1060,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 	}
 
 	private async moveMailsToTrash(ownerGroupId: Id, resolvedMails: readonly IdTuple[]) {
-		const folderSystem = mailLocator.mailModel.getFolderSystemByGroupId(ownerGroupId)
+		const folderSystem = this.mailViewModel.mailModel.getFolderSystemByGroupId(ownerGroupId)
 		const targetFolder = folderSystem?.getSystemFolderByType(MailSetKind.TRASH)
 
 		if (targetFolder == null) {
@@ -1031,7 +1069,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 
 		moveMails({
 			mailboxModel: locator.mailboxModel,
-			mailModel: mailLocator.mailModel,
+			mailModel: this.mailViewModel.mailModel,
 			targetFolder,
 			mailIds: resolvedMails,
 			moveMode: MoveMode.Mails, // when conversation grouping is enabled, move all conversation mails to trash.
@@ -1055,7 +1093,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 
 		moveMailsToSystemFolder({
 			mailboxModel: locator.mailboxModel,
-			mailModel: mailLocator.mailModel,
+			mailModel: this.mailViewModel.mailModel,
 			currentFolder: folder,
 			mailIds: actionableMails,
 			targetFolderType,
@@ -1065,23 +1103,26 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 		})
 	}
 
-	private moveMailsFromFolder(origin: PosRect, opts?: ShowMoveMailsDropdownOpts) {
-		const currentFolder = this.mailViewModel.getFolder()
-		if (currentFolder == null) {
-			return
-		}
-
+	private moveFromFolder(origin: PosRect, opts?: ShowMoveMailsDropdownOpts) {
 		/** actionableMails must be captured before {@link showMoveMailsFromFolderDropdown}is called.
 		 * This is done to ensure that selected mails are captured before {@link ShowMoveMailsDropdownOpts#onSelected} is called,
 		 * which can be {@link MailListModel#selectNone} in some cases.
 		 */
 		const actionableMails = this.mailViewModel.getActionableMails()
-		if (!actionableMails.some((mail) => isMailMovable(mail, mailLocator.mailModel))) {
+		if (!actionableMails.some((mail) => isMailMovable(mail, this.mailViewModel.mailModel))) {
 			// No movable actionableMails
 			return
 		}
 
-		const resolvedMails = () => this.mailViewModel.getResolvedMails(actionableMails)
+		this.moveMailsFromFolder(origin, () => this.mailViewModel.getResolvedMails(actionableMails), opts)
+	}
+
+	private moveMailsFromFolder(origin: PosRect, resolvedMails: () => Promise<readonly IdTuple[]>, opts?: ShowMoveMailsDropdownOpts) {
+		const currentFolder = this.mailViewModel.getFolder()
+		if (currentFolder == null) {
+			return
+		}
+
 		const moveMode = this.mailViewModel.getMoveMode(currentFolder)
 		const optsWithClear: ShowMoveMailsDropdownOpts = {
 			...opts,
@@ -1092,7 +1133,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 		}
 		showMoveMailsFromFolderDropdown(
 			locator.mailboxModel,
-			mailLocator.mailModel,
+			this.mailViewModel.mailModel,
 			this.undoModel,
 			origin,
 			currentFolder,
@@ -1104,8 +1145,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 	}
 
 	private getLabelsAction(): ((dom: HTMLElement | null, opts?: LabelsPopupOpts) => void) | null {
-		const mailModel = mailLocator.mailModel
-		if (!mailModel.canAssignLabels()) {
+		if (!this.mailViewModel.mailModel.canAssignLabels()) {
 			return null
 		}
 
@@ -1113,7 +1153,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 		return isNotEmpty(actionableMails)
 			? (dom, opts) => {
 					// when viewing a conversation we need to get the label state for all the mails in that conversation
-					showLabelsPopup(mailModel, actionableMails, (mails: Mail[]) => this.mailViewModel.getResolvedMails(mails), dom, opts)
+					showLabelsPopup(this.mailViewModel.mailModel, actionableMails, (mails: Mail[]) => this.mailViewModel.getResolvedMails(mails), dom, opts)
 				}
 			: null
 	}
@@ -1170,7 +1210,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 					this.createMailboxFolderItems(mailboxDetail, inEditMode, () => {
 						EditFoldersDialog.showEdit(() => this.renderFoldersAndLabels(mailboxDetail.mailGroup._id))
 					}),
-					mailLocator.mailModel.canManageLabels()
+					this.mailViewModel.mailModel.canManageLabels()
 						? this.renderMailboxLabelItems(mailboxDetail, inEditMode, () => {
 								EditFoldersDialog.showEdit(() => this.renderFoldersAndLabels(mailboxDetail.mailGroup._id))
 							})
@@ -1182,7 +1222,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 
 	private createMailboxFolderItems(mailboxDetail: MailboxDetail, inEditMode: boolean, onEditMailbox: () => void): Children {
 		return m(MailFoldersView, {
-			mailModel: mailLocator.mailModel,
+			mailModel: this.mailViewModel.mailModel,
 			mailboxDetail,
 			expandedFolders: this.expandedState,
 			mailFolderElementIdToSelectedMailId: this.mailViewModel.getMailFolderToSelectedMail(),
@@ -1327,7 +1367,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 			return
 		}
 
-		const folderSystem = mailLocator.mailModel.getFolderSystemByGroupId(assertNotNull(targetFolder._ownerGroup))
+		const folderSystem = this.mailViewModel.mailModel.getFolderSystemByGroupId(assertNotNull(targetFolder._ownerGroup))
 		if (folderSystem == null) return
 
 		const folderToMove = folderSystem.getFolderById(dropData.folderId)
@@ -1340,7 +1380,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 			folderSystem.getDescendantFoldersOfParent(folderToMove._id)?.find((descendant) => isSameId(targetFolder._id, descendant.folder._id)) != null
 		if (isTargetDescendent) return
 
-		await mailLocator.mailModel.setParentForFolder(folderToMove, targetFolder._id)
+		await this.mailViewModel.mailModel.setParentForFolder(folderToMove, targetFolder._id)
 	}
 
 	private async handleFolderMailDrop(dropData: MailDropData, targetFolder: MailSet) {
@@ -1359,7 +1399,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 			this.mailViewModel.clearStickyMail()
 			moveMails({
 				mailboxModel: locator.mailboxModel,
-				mailModel: mailLocator.mailModel,
+				mailModel: this.mailViewModel.mailModel,
 				targetFolder,
 				mailIds: actionableMails,
 				moveMode: this.mailViewModel.getMoveMode(currentFolder),
@@ -1422,7 +1462,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 
 		// remove any selection to avoid that the next mail is loaded and selected for each deleted mail event
 		this.mailViewModel?.listModel?.selectNone()
-		const folders = await mailLocator.mailModel.getMailboxFoldersForId(mailboxDetail.mailbox.mailSets._id)
+		const folders = await this.mailViewModel.mailModel.getMailboxFoldersForId(mailboxDetail.mailbox.mailSets._id)
 
 		if (isSpamOrTrashFolder(folders, folder)) {
 			const confirmed = await Dialog.confirm(
@@ -1431,7 +1471,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 				}),
 			)
 			if (!confirmed) return
-			await mailLocator.mailModel.finallyDeleteCustomMailFolder(folder)
+			await this.mailViewModel.mailModel.finallyDeleteCustomMailFolder(folder)
 		} else {
 			const confirmed = await Dialog.confirm(
 				lang.getTranslation("confirmDeleteCustomFolder_msg", {
@@ -1439,7 +1479,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 				}),
 			)
 			if (!confirmed) return
-			await mailLocator.mailModel.trashFolderAndSubfolders(folder)
+			await this.mailViewModel.mailModel.trashFolderAndSubfolders(folder)
 		}
 	}
 
@@ -1470,14 +1510,14 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 				mail.unread = unreadValue
 			}
 		})
-		await mailLocator.mailModel.markMails(resolvedMails, unreadValue)
+		await this.mailViewModel.mailModel.markMails(resolvedMails, unreadValue)
 	}
 
 	private async deleteSelectedMails() {
 		const actionableMails = await this.mailViewModel.getResolvedActionableMails()
 		const currentFolder = assertNotNull(this.mailViewModel.getFolder())
 		if (isNotEmpty(actionableMails)) {
-			await promptAndDeleteMails(mailLocator.mailModel, actionableMails, currentFolder._id, noOp)
+			await promptAndDeleteMails(this.mailViewModel.mailModel, actionableMails, currentFolder._id, noOp)
 		}
 	}
 
@@ -1514,7 +1554,7 @@ export class MailView extends BaseTopLevelView implements TopLevelView<MailViewA
 				},
 				[
 					m(".flex.col", [
-						Array.from(mailLocator.mailModel.getLabelsByGroupId(mailboxDetail.mailGroup._id).values())
+						Array.from(this.mailViewModel.mailModel.getLabelsByGroupId(mailboxDetail.mailGroup._id).values())
 							.sort((labelA, labelB) => labelA.name.localeCompare(labelB.name))
 							.map((label) => {
 								const path = `${MAIL_PREFIX}/${getElementId(label)}`

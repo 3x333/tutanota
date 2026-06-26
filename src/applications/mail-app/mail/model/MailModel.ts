@@ -37,6 +37,9 @@ import { isLabel, SimpleMoveMailTarget } from "../MailUtils"
 import { EntityUpdateData, isUpdateForTypeRef, OnEntityUpdateReceivedPriority } from "../../../../platform-kit/instance-pipeline/utils/EntityUpdateUtils"
 import { WebsocketCounterData } from "@tutao/entities/sys"
 import { DEFAULT_ENTITY_RESTCLIENT_LOAD_OPTIONS, EntityRestClientLoadOptions } from "../../../../platform-kit/instance-pipeline/RestClientOptions"
+import { moveMails } from "../view/MailGuiUtils"
+import { mailLocator } from "../../mailLocator"
+import { UndoModel } from "../../UndoModel"
 
 interface MailboxSets {
 	folders: FolderSystem
@@ -377,6 +380,35 @@ export class MailModel {
 		const deletedFolder = await this.removeAllEmpty(folderSystem, folder)
 		if (!deletedFolder) {
 			return this.mailFacade.updateMailFolderParent(folder, assertSystemFolderOfType(folderSystem, MailSetKind.SPAM)._id)
+		}
+	}
+
+	async sendMailToSpam(mail: Mail, undoModel: UndoModel) {
+		try {
+			const mailboxDetail = await this.getMailboxDetailsForMail(mail)
+			// We should always have a mailbox, the check above throws due AssertNotNull in response.
+			if (mailboxDetail == null) {
+				return
+			}
+			const folders = await this.getMailboxFoldersForId(mailboxDetail.mailbox.mailSets._id)
+			const spamFolder = assertSystemFolderOfType(folders, MailSetKind.SPAM)
+
+			// the moving of mails to the spam folder will mark them as spam
+			await moveMails({
+				mailboxModel: this.mailboxModel,
+				mailModel: this,
+				mailIds: [mail._id],
+				targetFolder: spamFolder,
+				moveMode: MoveMode.Mails,
+				undoModel: undoModel,
+				contactModel: mailLocator.contactModel,
+			})
+		} catch (e) {
+			if (e instanceof NotFoundError) {
+				console.log("mail already moved")
+			} else {
+				throw e
+			}
 		}
 	}
 

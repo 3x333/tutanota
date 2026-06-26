@@ -15,13 +15,13 @@ import { client } from "../../../../platform-kit/app-env/boot/ClientDetector"
 import { styles } from "../../../../ui/styles"
 import { DropdownButtonAttrs, DropdownChildAttrs, showDropdownAtPosition } from "../../../../ui/base/Dropdown.js"
 import { applyDarkThemeFix, replaceCidsWithInlineImages } from "./MailGuiUtils"
-import { contextDropdown, getCoordsOfMouseOrTouchEvent } from "../../../../ui/base/GuiUtils"
+import { getCoordsOfMouseOrTouchEvent } from "../../../../ui/base/GuiUtils"
 import { copyToClipboard } from "../../../../ui/utils/ClipboardUtils"
 import { ContentBlockingStatus, MailViewerViewModel } from "./MailViewerViewModel"
 import { UserError } from "../../../common/api/main/UserError"
 import { isNewMailActionAvailable } from "../../../common/gui/nav/NavFunctions"
 import { MailViewerHeader } from "./MailViewerHeader.js"
-import { editDraft, getMailActionAttrs, MailViewerMoreActions, showHeaderDialog, showSourceDialog } from "./MailViewerUtils.js"
+import { editDraft, MailViewerMoreActions, showHeaderDialog, showSourceDialog } from "./MailViewerUtils.js"
 import { ToggleButton } from "../../../../ui/base/buttons/ToggleButton.js"
 import { locator } from "../../../common/api/main/CommonLocator.js"
 import { PinchZoom } from "../../../../ui/PinchZoom.js"
@@ -161,11 +161,12 @@ export class MailViewer implements Component<MailViewerAttrs> {
 		return [
 			m(
 				".mail-viewer.overflow-x-hidden",
-				{
-					oncontextmenu: (e: MouseEvent) => {
-						contextDropdown(e, getMailActionAttrs(this.viewModel.getMailActions(vnode.attrs.trashOrDeleteAction)))
-					},
-				},
+				// FIXME: Removing here for now, interferes with being able to select text, but want to show
+				// {
+				// 	oncontextmenu: (e: MouseEvent) => {
+				// 		contextDropdown(e, getMailActionAttrs(this.viewModel.getMailActions(vnode.attrs.trashOrDeleteAction)))
+				// 	},
+				// },
 				[
 					this.renderMailHeader(vnode.attrs),
 					this.renderMailSubject(vnode.attrs),

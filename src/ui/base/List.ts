@@ -317,7 +317,7 @@ export class List<T, VH extends ViewHolder<T>> implements ClassComponent<ListAtt
 			}
 		}
 
-		domElement.oncontextmenu = (e: MouseEvent) => {
+		domElement.oncontextmenu = async (e: MouseEvent) => {
 			if (this.lastAttrs.contextDropdownAttrs && row.entity) {
 				contextDropdown(e, this.lastAttrs.contextDropdownAttrs(row.entity))
 			}
